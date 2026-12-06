@@ -1,13 +1,27 @@
+<script type="application/json" def>
+{
+  "navigationBarTitleText": "KSY",
+  "description": "Shows the KSY Label Lens start screen when the wearer asks to open KSY (케이에스와이) or read a food label. Open this page so the wearer can start a voice call and choose when to take a label photo.",
+  "schema": {
+    "data": { "type": "object", "properties": {}, "additionalProperties": false }
+  }
+}
+</script>
+
 <script setup>
   import { createAgoraVoiceSession, createHttpVoiceBackend } from '../../lib/agora-aiui/voice.js';
   import { getCallCopy } from './copy.js';
   import { createCallTools } from './tools.js';
+  import { createLabelLensTools, decodeScanPhoto, drawLabelScan } from './label-tools.js';
   import wx from 'wx';
   import { captureInkPhoto, capturePhoto } from './photo.js';
   import configuration from '../../configuration.js';
   import { changedFields, createCaptionReader, presentCall } from './presentation.js';
 
   const copy = getCallCopy(configuration.provider);
+  // The scan view in the label panel: the last photo with a frame around the product.
+  const SCAN_WIDTH = 160;
+  const SCAN_HEIGHT = 120;
 
   // Give the mounted camera a short warm-up before asking the native context for one still.
   function waitForCamera(signal) {
@@ -52,6 +66,7 @@
       photoReady: false,
       photoBusy: false,
       photoStatus: '',
+      labelResult: null,
     },
     onLoad() {
       this.unloaded = false;
@@ -67,11 +82,9 @@
         }
         if ((this.data.canControl || this.data.reviewAfterCall) && !this.data.cameraOpen && this.reader) this.renderCaptions(now);
       }, 100);
-      this.backend = createHttpVoiceBackend({
-        baseURL: configuration.backendURL,
-        allowPrivateHttp: true,
-        authorization: configuration.authorization,
-      });
+    },
+    onReady() {
+      console.log('[KSY] First frame presented');
     },
     onKeyUp(event) {
       if (this.unloaded || this.pageHidden) return;
@@ -188,7 +201,8 @@
       const now = Date.now();
       this.nextControlAt = now + 350;
       if (this.data.canControl) this.reader.jumpToLatest(now);
-      this.setData({ readingCaptions: false, controlFocus: 'captions' });
+      // The scan canvas remounts with the label panel, so draw it again.
+      this.setData({ readingCaptions: false, controlFocus: 'captions' }, () => this.drawScan());
       this.renderCaptions(now);
     },
     activatePhotoControl() {
@@ -200,6 +214,48 @@
       if (this.data.canResume) void this.resumeAudio();
       else if (this.data.speakerMuted) this.toggleSpeaker();
       else void this.takePhoto();
+    },
+    prepareScan(image) {
+      this.releaseScan();
+      this.scanPhoto = new Promise((resolve) => setTimeout(resolve, 0))
+        .then(() => decodeScanPhoto(image))
+        .catch(() => null);
+    },
+    releaseScan() {
+      const pending = this.scanPhoto;
+      this.scanPhoto = null;
+      void pending?.then((bitmap) => bitmap?.close?.());
+    },
+    showLabelResult(view) {
+      this.scanToken = (this.scanToken || 0) + 1;
+      // The scan shows the latest photo, so only a result framed in that photo gets one.
+      this.setData({ labelResult: { ...view, scan: Boolean(this.scanPhoto && view.box) } }, () => this.drawScan());
+    },
+    // Draw the scan view once its canvas is mounted. Hide it if this host cannot draw the photo.
+    async drawScan(attempt = 0) {
+      const view = this.data.labelResult;
+      const pending = this.scanPhoto;
+      const token = this.scanToken;
+      if (this.unloaded || !view?.scan || !pending || this.data.readingCaptions) return;
+      const bitmap = await pending;
+      if (this.unloaded || token !== this.scanToken || pending !== this.scanPhoto) return;
+      let ctx = null;
+      try {
+        ctx = typeof wx !== 'undefined' ? wx.createCanvasContext?.('labelScan') : null;
+      } catch {
+        ctx = null;
+      }
+      if (!ctx && bitmap && attempt < 3) {
+        setTimeout(() => void this.drawScan(attempt + 1), 120);
+        return;
+      }
+      let drawn = false;
+      try {
+        drawn = drawLabelScan(ctx, bitmap, view.box, { width: SCAN_WIDTH, height: SCAN_HEIGHT, level: view.level });
+      } catch {
+        drawn = false;
+      }
+      if (!drawn && !this.unloaded && token === this.scanToken) this.setData({ labelResult: { ...view, scan: false } });
     },
     closeViewfinder() {
       if (!this.unloaded && this.data.cameraOpen) this.setData({ cameraOpen: false });
@@ -224,6 +280,7 @@
     },
     onUnload() {
       this.unloaded = true;
+      this.releaseScan();
       void this.releaseForExit();
     },
     releaseForExit() {
@@ -275,7 +332,7 @@
       this.photoTimer = null;
       if (!this.unloaded && this.data.photoBusy) this.setData({ photoBusy: false, photoStatus: '' });
     },
-    async takePhoto(beforeCall = false) {
+    async takePhoto(beforeCall = false, fromVoice = false) {
       if (this.unloaded || this.pageHidden || this.data.closing || this.photoController) return;
       if (beforeCall ? (!this.data.photoFirstTrial || this.data.active) : (!this.data.canControl || !this.photoSessionId)) return;
       let sessionId = this.photoSessionId;
@@ -285,7 +342,7 @@
       const signal = controller.signal;
       this.press('photo');
       this.photoNoticeUntil = 0;
-      this.setData({ photoBusy: true, cameraOpen: useInk, photoStatus: 'Taking photo…' });
+      this.setData({ photoBusy: true, cameraOpen: useInk, photoStatus: 'Taking photo…', labelResult: null });
       this.photoTimer = setTimeout(() => {
         if (this.photoController !== controller) return;
         this.cancelPhoto();
@@ -335,7 +392,11 @@
           sessionId, image, signal,
           ...(useInk ? { capturePhase: 'ink-camera' } : this.data.photoFirstTrial ? { capturePhase: beforeCall ? 'before-call' : 'during-call' } : {}),
         });
-        if (!signal.aborted) this.photoNotice('Photo received. Ask your question.');
+        if (!signal.aborted) {
+          // Decode the scan view while the agent reads the label, after the upload is done.
+          this.prepareScan(image);
+          this.photoNotice(copy.photoReceived ?? 'Photo received. Ask your question.');
+        }
       } catch (error) {
         if (signal.aborted) return;
         let message = sending ? 'Could not send photo. Try again.' : 'Could not take photo. Try again.';
@@ -344,6 +405,9 @@
           message = 'Allow camera access and try again.';
         else if (!sending && error?.name === 'AbortError')
           message = 'Photo cancelled.';
+        else if (!sending && fromVoice)
+          // A host may only take a photo from a tap. The Take photo button stays focused.
+          message = copy.tapToShoot ?? 'Tap to take the photo.';
         else if (!sending && ['Photo too large. Try again.', 'Unsupported photo format.', 'Camera unavailable on this device.', 'Rokid camera unavailable.'].includes(error?.message))
           message = error.message;
         this.photoNotice(message);
@@ -447,6 +511,16 @@
       if (this.unloaded || this.pageHidden || this.data.closing || this.data.active || this.data.busy || this.photoController || now < this.nextStartAt || now < this.nextControlAt) return;
       // Some hosts deliver both a temple key and a tap for one press.
       this.nextStartAt = now + 350;
+      try {
+        this.backend ??= createHttpVoiceBackend({
+          baseURL: configuration.backendURL,
+          allowPrivateHttp: true,
+          authorization: configuration.authorization,
+        });
+      } catch {
+        this.renderCall({ lifecycle: 'failed', error: { code: 'SETUP' } });
+        return;
+      }
       if (this.data.photoFirstTrial) return this.takePhoto(true);
       return this.startVoice();
     },
@@ -459,8 +533,9 @@
       this.captionWidth = this.captionHeight = 0;
       this.photoNoticeUntil = 0;
       this.relayLive = false;
+      this.releaseScan();
       this.setData({
-        captionSpeaker: '', captionLines: [], captionPage: 0, readingCaptions: false, controlFocus: 'photo', voiceFocus: 'end',
+        captionSpeaker: '', captionLines: [], captionPage: 0, readingCaptions: false, controlFocus: 'photo', voiceFocus: 'end', labelResult: null,
         captionTotal: 0, captionFollowing: true, reviewAfterCall: false, captionStatus: '', photoReady: false,
         photoStatus: preCallController ? 'Starting voice…' : '',
       });
@@ -481,9 +556,22 @@
         microphoneMode: configuration.microphoneMode ?? 'full-duplex',
         ...(configuration.localTools
           ? {
-              tools: createCallTools((color) => {
-                if (!this.unloaded && this.voice === voice) this.setData({ orbColor: color });
-              }),
+              tools: [
+                ...createCallTools((color) => {
+                  if (!this.unloaded && this.voice === voice) this.setData({ orbColor: color });
+                }),
+                ...createLabelLensTools({
+                  // Mirrors takePhoto()'s own guards so the LLM hears whether the camera started.
+                  startPhoto: () => {
+                    if (this.unloaded || this.pageHidden || this.voice !== voice || this.data.closing || this.photoController || !this.data.canControl || !this.photoSessionId) return false;
+                    void this.takePhoto(false, true);
+                    return true;
+                  },
+                  showResult: (view) => {
+                    if (!this.unloaded && this.voice === voice) this.showLabelResult(view);
+                  },
+                }),
+              ],
             }
           : {}),
       });
@@ -590,7 +678,7 @@
         <text class="name">{{copy.name}}</text>
         <text class="state">{{title}}</text>
       </view>
-      <text class="version">1.0.18</text>
+      <text class="version">1.1.4</text>
     </view>
     <view ink:else class="header">
       <text ink:if="{{!cameraOpen && active && photoStatus}}" class="state">{{photoStatus}}</text>
@@ -604,6 +692,28 @@
 
     <view class="body {{(!cameraOpen && captionPage && (canControl || reviewAfterCall)) ? 'caption-body' : ''}}">
       <camera ink:if="{{cameraOpen}}" class="camera-preview"></camera>
+      <view ink:elif="{{labelResult && !readingCaptions}}" class="lens">
+        <view class="lens-top">
+          <canvas ink:if="{{labelResult.scan}}" id="labelScan" class="lens-scan" width="160" height="120"></canvas>
+          <view class="lens-summary">
+            <view class="lens-head">
+              <text class="lens-verdict verdict-{{labelResult.level}}">{{labelResult.verdict}}</text>
+              <text class="lens-level">{{labelResult.level === 'good' ? 'OK' : labelResult.level === 'warning' ? 'WARNING' : 'CHECK'}}</text>
+            </view>
+            <text class="lens-product">{{labelResult.product}}</text>
+            <view class="lens-facts">
+              <view ink:for="{{labelResult.facts}}" class="lens-fact">
+                <text class="lens-value">{{item.value}}</text>
+                <text class="lens-label">{{item.label}}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+        <view ink:for="{{labelResult.rows}}" class="lens-row">
+          <text class="lens-row-label">{{item.label}}</text>
+          <text class="lens-row-text">{{item.text}}</text>
+        </view>
+      </view>
       <view ink:elif="{{(canControl || reviewAfterCall) && captionPage}}" class="reader">
         <text ink:for="{{captionLines}}" class="caption-line">{{item}}</text>
       </view>
@@ -681,9 +791,9 @@
     padding: 4px 16px;
     gap: 3px;
     flex-direction: column;
-    background-color: var(--color-background);
-    color: var(--color-text-primary);
-    --tower-tint: var(--color-text-primary);
+    background-color: var(--color-background, #000000);
+    color: var(--color-text-primary, #f5f5f5);
+    --tower-tint: var(--color-text-primary, #f5f5f5);
   }
   .tone-blue { --tower-tint: #408aff; }
   .tone-green { --tower-tint: #38d5a0; }
@@ -700,13 +810,39 @@
   .home-tower { width: 38px; height: 52px; }
   .status-tower { width: 16px; height: 22px; }
   .name { font-size: 24px; line-height: 28px; font-weight: 600; }
-  .version, .hint, .state { font-size: 14px; color: var(--color-text-secondary); }
+  .version, .hint, .state { font-size: 14px; color: var(--color-text-secondary, #b0b0b0); }
   .version { align-self: flex-start; }
   .header { height: 22px; justify-content: space-between; }
   .speaker { font-size: 16px; font-weight: 600; }
   .agent-state { gap: 5px; }
   .body { width: 100%; flex: 1; min-height: 0; justify-content: center; }
   .caption-body { justify-content: flex-start; }
+  .lens {
+    width: 100%; max-height: 100%; box-sizing: border-box; flex-direction: column; gap: 4px;
+    padding: 6px 8px; border: 1px solid rgba(64,255,94,0.24); border-radius: 6px; overflow: hidden;
+  }
+  .lens-top { width: 100%; flex-direction: row; gap: 10px; flex-shrink: 0; }
+  .lens-scan { width: 160px; height: 120px; flex-shrink: 0; }
+  .lens-summary { flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+  .lens-head, .lens-facts, .lens-row { width: 100%; flex-direction: row; gap: 8px; }
+  .lens-head { align-items: center; }
+  .lens-verdict {
+    padding: 1px 8px; border: 1px solid var(--color-text-primary, #f5f5f5);
+    border-radius: 4px; font-size: 15px; line-height: 20px; font-weight: 500;
+  }
+  .verdict-caution { border-width: 2px; border-style: dashed; }
+  .verdict-warning {
+    border-width: 2px; background-color: var(--color-text-primary, #f5f5f5); color: var(--color-background, #000000);
+  }
+  .lens-level { font-size: 10px; letter-spacing: 0.08em; color: var(--color-text-secondary, #b0b0b0); }
+  .lens-product { width: 100%; font-size: 13px; line-height: 17px; color: var(--color-text-secondary, #b0b0b0); }
+  .lens-facts { align-items: flex-start; }
+  .lens-fact { flex: 1; min-width: 0; flex-direction: column; }
+  .lens-value { font-size: 17px; line-height: 21px; font-weight: 500; }
+  .lens-label { font-size: 11px; line-height: 14px; color: var(--color-text-secondary, #b0b0b0); }
+  .lens-row { align-items: flex-start; }
+  .lens-row-label { width: 44px; flex-shrink: 0; font-size: 11px; line-height: 16px; color: var(--color-text-secondary, #b0b0b0); }
+  .lens-row-text { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; }
   .reader { width: 100%; }
   .caption-line { width: 100%; font-size: 19px; line-height: 25px; }
   .prompt { width: 100%; font-size: 17px; line-height: 22px; }
@@ -721,9 +857,9 @@
   .action {
     position: relative; min-height: 26px; padding: 0 15px; border-radius: 13px;
     flex-direction: row; align-items: center; justify-content: center;
-    border-width: 1px; border-style: solid; border-color: var(--color-text-secondary);
+    border-width: 1px; border-style: solid; border-color: var(--color-text-secondary, #b0b0b0);
     background-color: transparent;
   }
-  .action-label, .cursor { color: var(--color-text-primary); font-size: 14px; line-height: 18px; text-align: center; }
+  .action-label, .cursor { color: var(--color-text-primary, #f5f5f5); font-size: 14px; line-height: 18px; text-align: center; }
   .cursor { position: absolute; left: 3px; top: 3px; width: 10px; font-weight: 700; }
 </style>

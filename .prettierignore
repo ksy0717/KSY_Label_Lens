@@ -4,3 +4,4 @@ examples/agent/lib/sdk/
 examples/agent/lib/agora-aiui/
 examples/agent/configuration.local.js
 *.aix
+.claude/

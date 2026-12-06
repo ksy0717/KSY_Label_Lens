@@ -46,11 +46,11 @@ export function createLiveCaptions(browser, connection, reportStatus, onPhotoLum
     waitForGreeting() {
       return bounded(() => subscription?.ready, 1500);
     },
-    async sendPhoto(image, mimeType, trial) {
+    async sendPhoto(image, mimeType, trial, followUp) {
       if (closed || status !== 'connected' || !subscription?.sendPhoto)
         throw new ServiceError(503, 'PHOTO_UNAVAILABLE');
       const result = await subscription
-        .sendPhoto(image, mimeType, trial)
+        .sendPhoto(image, mimeType, trial, followUp)
         .catch(() => 'unavailable');
       if (result === 'dark') throw new ServiceError(422, 'PHOTO_DARK');
       if (result === 'invalid') throw new ServiceError(400, 'INVALID_PHOTO');

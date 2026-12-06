@@ -4,8 +4,47 @@ import { isAgoraUid } from '../../src/agora.js';
 import { historySnapshot } from '../../src/transcripts.js';
 import { errorInfo, redactDiagnostics } from './logging.js';
 import { seoulGuideGreeting, seoulGuideInstructions } from './seoul-guide-prompt.js';
+import {
+  ksyLabelLensGreetings,
+  ksyLabelLensInstructions,
+  ksyLabelLensPhotoPrompts,
+} from './ksy-label-lens-prompt.js';
 
 const { ConvoAITokenBuilder } = agoraToken;
+
+/** Today's date in Seoul as YYYY-MM-DD. */
+export function seoulDate(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(now);
+}
+
+const seoulGuidePersona = {
+  instructions: seoulGuideInstructions,
+  greeting: seoulGuideGreeting,
+  asrLanguage: 'en-US',
+  maxHistory: 15,
+  voiceId: 'English_captivating_female1',
+  llmPreset: AgentPresets.llm.openaiGpt4oMini,
+};
+
+/** The KSY label lens persona. Deepgram Nova-3 recognizes Korean ('ko') and English. */
+export function ksyLabelLensPersona(language = 'ko') {
+  if (!['ko', 'en'].includes(language)) throw new TypeError('KSY_LANGUAGE must be ko or en.');
+  return {
+    instructions: ksyLabelLensInstructions,
+    greeting: ksyLabelLensGreetings[language],
+    photoPrompt: ksyLabelLensPhotoPrompts[language],
+    asrLanguage: language === 'ko' ? 'ko' : 'en-US',
+    // Two products, the health profile and a running total must stay in context.
+    maxHistory: 30,
+    voiceId: 'English_captivating_female1',
+    // GPT-4.1 mini reads small label print more reliably than GPT-4o mini at similar latency.
+    llmPreset: AgentPresets.llm.openaiGpt41Mini,
+    // Also send a grayscale close-up of the frame center, where the wearer holds the label.
+    photoCloseUp: true,
+    // Use-by dates need today's date, added when each call starts.
+    today: true,
+  };
+}
 
 /** Configure the official server SDK. A saved AI Studio pipeline supplies ASR/LLM/TTS. */
 export function createAgoraAgentFactory({
@@ -13,6 +52,7 @@ export function createAgoraAgentFactory({
   certificate,
   pipelineId,
   seoulGuide = false,
+  persona = seoulGuidePersona,
   area = 'AP',
   enableRtm = false,
   enableInterruption,
@@ -139,7 +179,7 @@ export function createAgoraAgentFactory({
                   ? {
                       preset: [
                         AgentPresets.asr.deepgramNova3,
-                        AgentPresets.llm.openaiGpt4oMini,
+                        persona.llmPreset ?? AgentPresets.llm.openaiGpt4oMini,
                         AgentPresets.tts.minimaxSpeech26Turbo,
                       ].join(','),
                     }
@@ -166,25 +206,30 @@ export function createAgoraAgentFactory({
                     ? {
                         asr: {
                           vendor: 'deepgram',
-                          language: 'en-US',
-                          params: { language: 'en-US' },
+                          language: persona.asrLanguage,
+                          params: { language: persona.asrLanguage },
                         },
                         llm: {
                           system_messages: [
                             {
                               role: 'system',
-                              content: seoulGuideInstructions,
+                              content: persona.today
+                                ? `${persona.instructions}
+
+TODAY
+Today is ${seoulDate()} in Seoul.`
+                                : persona.instructions,
                             },
                           ],
-                          max_history: 15,
-                          greeting_message: seoulGuideGreeting,
+                          max_history: persona.maxHistory,
+                          greeting_message: persona.greeting,
                           input_modalities: ['text', 'image'],
                           style: 'openai',
                           ...(tools.length ? { tools } : {}),
                         },
                         tts: {
                           vendor: 'minimax',
-                          params: { voice_setting: { voice_id: 'English_captivating_female1' } },
+                          params: { voice_setting: { voice_id: persona.voiceId } },
                         },
                       }
                     : {

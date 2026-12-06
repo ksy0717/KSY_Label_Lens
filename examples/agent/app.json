@@ -1,4 +1,6 @@
 {
+  "agentName": "KSY",
+  "agentDesc": "KSY (케이에스와이) is a food label lens on the glasses. Open it when the wearer says \"open KSY\", \"KSY 열어줘\" or \"케이에스와이 실행해줘\", or wants help with a nutrition facts label: checking sodium, sugar or calories for their health goal, comparing two products, or reading a Korean label in English.",
   "pages": ["pages/call/index"],
   "permissions": ["RECORD_AUDIO", "CAMERA", "INTERNET"],
   "lifetime": "scene"

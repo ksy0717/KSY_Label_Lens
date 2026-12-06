@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { createAgoraAgentFactory } from './agora.js';
+import { createAgoraAgentFactory, ksyLabelLensPersona } from './agora.js';
 import { bearerAuthorizer, createVoiceHandler } from './http.js';
 import { createSessionService } from './sessions.js';
 import { createDiagnosticLogger } from './logging.js';
@@ -10,9 +10,12 @@ const certificate = process.env.AGORA_APP_CERTIFICATE;
 const area = process.env.AGORA_AREA || 'AP';
 const profile =
   process.env.AGORA_AGENT_PROFILE || (process.env.AGORA_PIPELINE_ID ? 'pipeline' : 'seoul-guide');
-if (!['seoul-guide', 'pipeline'].includes(profile))
-  throw new Error('Set AGORA_AGENT_PROFILE to seoul-guide or pipeline.');
-const seoulGuide = profile === 'seoul-guide';
+if (!['seoul-guide', 'ksy-label-lens', 'pipeline'].includes(profile))
+  throw new Error('Set AGORA_AGENT_PROFILE to seoul-guide, ksy-label-lens or pipeline.');
+// Both inline profiles share the speech, vision and caption setup; they differ in persona.
+const seoulGuide = profile !== 'pipeline';
+const persona =
+  profile === 'ksy-label-lens' ? ksyLabelLensPersona(process.env.KSY_LANGUAGE || 'ko') : undefined;
 const captionBrowser = seoulGuide
   ? (await import('./caption-browser.js')).createCaptionBrowser({
       executablePath: process.env.CAPTION_CHROME_PATH,
@@ -27,6 +30,7 @@ const createAgent = createAgoraAgentFactory({
   certificate,
   pipelineId: process.env.AGORA_PIPELINE_ID,
   seoulGuide,
+  persona,
   area,
   enableRtm: seoulGuide,
   enableInterruption: true,
@@ -40,6 +44,9 @@ const service = createSessionService({
   captionBrowser,
   baseURL: whipBaseURL,
   toolsPublicURL: process.env.VOICE_TOOLS_PUBLIC_URL,
+  photoFollowUp: persona?.photoPrompt
+    ? { prompt: persona.photoPrompt, closeUp: Boolean(persona.photoCloseUp) }
+    : undefined,
   log,
 });
 const server = createServer(

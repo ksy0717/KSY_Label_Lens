@@ -1,11 +1,11 @@
 const ENGLISH = {
-  name: 'Seoul Guide - Agora',
+  name: 'KSY Label Lens',
   cloud: 'Agora Cloud',
   phases: {
-    idle: { title: 'Ready', hint: 'What’s on your mind?' },
+    idle: { title: 'Ready', hint: 'Start, then show me a food label' },
     connecting: { title: 'Connecting', hint: 'Be with you in a moment…' },
-    listening: { title: 'Listening', hint: 'Go ahead, I’m listening' },
-    thinking: { title: 'Thinking', hint: 'Let me think about that' },
+    listening: { title: 'Listening', hint: 'Say your goal or take a photo' },
+    thinking: { title: 'Thinking', hint: 'Reading the label' },
     speaking: { title: 'Speaking', hint: 'You can interrupt me anytime' },
     interrupted: { title: 'Interrupted', hint: 'I’m listening. Go ahead' },
     muted: { title: 'Mic off', hint: 'Turn on your mic to keep chatting' },
@@ -20,8 +20,9 @@ const ENGLISH = {
     MICROPHONE: 'Allow microphone access and try again.',
     AUDIO: 'Return to this window and check your audio.',
     UNSUPPORTED: 'This host does not support voice yet.',
+    SETUP: 'Check the voice service settings in KSY.',
     BACKEND: 'Unable to reach the service. Try again later.',
-    AGENT: 'Your voice companion is unavailable. Try again.',
+    AGENT: 'KSY is unavailable. Try again.',
     LEASE: 'The session ended. Start a new conversation.',
   },
   start: 'Let’s talk',
@@ -38,6 +39,8 @@ const ENGLISH = {
   resumeHint: 'Return to this window and tap Resume',
   transcriptFailed: 'Live text unavailable. You can still talk',
   transcriptRecovering: 'Reconnecting live text…',
+  photoReceived: 'Photo received. Analyzing…',
+  tapToShoot: 'Tap to take the photo.',
 };
 
 const CHINESE = {
@@ -62,6 +65,7 @@ const CHINESE = {
     MICROPHONE: '请允许使用麦克风，再试一次。',
     AUDIO: '请回到前台，检查声音后再试。',
     UNSUPPORTED: '当前宿主尚未提供所需的语音能力。',
+    SETUP: '请检查 KSY 的语音服务设置。',
     BACKEND: '暂时联系不上服务，请稍后重试。',
     AGENT: '语音伙伴暂时没接通，请稍后重试。',
     LEASE: '会话已中断，可以重新开始聊天。',
@@ -80,6 +84,8 @@ const CHINESE = {
   resumeHint: '请回到前台，再点击继续聊天',
   transcriptFailed: '实时文字暂不可用，语音可以继续',
   transcriptRecovering: '文字连接恢复中…',
+  photoReceived: '照片已收到，正在分析…',
+  tapToShoot: '请点击拍照',
 };
 
 /** Example branding only; cloud routing and spoken language belong to the backend. */

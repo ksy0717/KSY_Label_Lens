@@ -71,6 +71,23 @@ test('unconfirmed uploads time out, cancel on close, and recover from publish fa
   assert.equal(await g.sender.publish('other'), 'unavailable');
   g.sender.close();
 });
+test('think injects a user turn for the agent and stops after close', async () => {
+  const f = fixture();
+  await f.sender.think('분석해 줘');
+  const [uid, raw, options] = f.calls[0];
+  assert.equal(uid, 'agent');
+  assert.deepEqual(options, { channelType: 'USER', customType: 'user.transcription' });
+  assert.deepEqual(JSON.parse(raw), {
+    message: '분석해 줘',
+    on_listening_action: 'interrupt',
+    on_thinking_action: 'append',
+    on_speaking_action: 'append',
+    interruptable: true,
+  });
+  f.sender.close();
+  await f.sender.think('again');
+  assert.equal(f.calls.length, 1);
+});
 
 const chrome =
   process.env.CHROME_BIN ||
@@ -141,5 +158,79 @@ test(
     assert.equal(results.summaries.length, 2);
     assert(results.summaries[0].every((s) => s.dark && s.mean === 1 && s.nearBlackPct === 100));
     assert(results.summaries[1].every((s) => !s.dark && s.p95 <= 3 && s.nearBlackPct >= 98));
+  },
+);
+
+test(
+  'a follow-up photo sends a grayscale center close-up after the full frame, then the prompt',
+  { skip: !chrome },
+  async (t) => {
+    const browser = await puppeteer.launch({
+      headless: true,
+      executablePath: chrome,
+      args: process.getuid?.() === 0 ? ['--no-sandbox'] : [],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const source = await readFile(new URL('../examples/server/photo-rtm.js', import.meta.url));
+    const results = await page.evaluate(
+      async (moduleUrl) => {
+        const { deliverPhoto } = await import(moduleUrl);
+        const canvas = document.createElement('canvas');
+        canvas.width = 1600;
+        canvas.height = 1200;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#c04020';
+        ctx.fillRect(0, 0, 1600, 1200);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(500, 400, 600, 400);
+        ctx.fillStyle = '#000000';
+        ctx.font = '20px sans-serif';
+        ctx.fillText('나트륨 80mg 4%', 540, 600);
+        const photo = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+        const events = [];
+        const sender = {
+          async publish(encoded) {
+            const image = new Image();
+            image.src = 'data:image/jpeg;base64,' + encoded;
+            await image.decode();
+            const probe = document.createElement('canvas');
+            probe.width = image.naturalWidth;
+            probe.height = image.naturalHeight;
+            const probeContext = probe.getContext('2d');
+            probeContext.drawImage(image, 0, 0);
+            // The red border survives only in the full frame; the close-up is gray.
+            const [r, g, b] = probeContext.getImageData(2, 2, 1, 1).data;
+            events.push(['photo', image.naturalWidth, image.naturalHeight, r - b > 60, g]);
+            return 'received';
+          },
+          async think(text) {
+            events.push(['think', text]);
+          },
+        };
+        const result = await deliverPhoto(photo, 'image/jpeg', sender, {
+          followUp: '분석해 줘',
+          closeUp: true,
+        });
+        const plain = [];
+        await deliverPhoto(photo, 'image/jpeg', {
+          publish: async () => (plain.push('photo'), 'received'),
+          think: async () => plain.push('think'),
+        });
+        return { result, events, plain };
+      },
+      'data:text/javascript;base64,' + source.toString('base64'),
+    );
+    assert.equal(results.result, 'received');
+    assert.deepEqual(
+      results.events.map((event) => event[0]),
+      ['photo', 'photo', 'think'],
+    );
+    const [full, closeUp, think] = results.events;
+    assert.deepEqual(full.slice(1, 4), [1280, 960, true]);
+    // The center half of the frame keeps its full resolution and loses color.
+    assert.deepEqual(closeUp.slice(1, 4), [800, 600, false]);
+    assert.equal(think[1], '분석해 줘');
+    assert.deepEqual(results.plain, ['photo']);
   },
 );

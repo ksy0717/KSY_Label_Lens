@@ -44,6 +44,9 @@ export function createSessionService({
   createAgent,
   captionBrowser,
   toolsPublicURL,
+  // Optional { prompt, closeUp } after each photo: the prompt is sent as a user turn so the agent
+  // answers without a question; closeUp also sends a grayscale crop of the frame center.
+  photoFollowUp,
   leaseMs = 90_000,
   maxDurationMs = 30 * 60_000,
   maxSessions = 20,
@@ -332,7 +335,7 @@ export function createSessionService({
       const trial = photoTrial === undefined ? null : { photoTrial, photoId: randomUUID() };
       record.photoPending = true;
       try {
-        await record.captions.sendPhoto(image, type, trial);
+        await record.captions.sendPhoto(image, type, trial, photoFollowUp);
         lookup(id, owner);
         log('photo.received', { sessionId: id, bytes: buf.length, ...trial });
         return { received: true };

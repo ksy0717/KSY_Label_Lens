@@ -15,6 +15,7 @@ try {
   await mkdir(identityDirectory, { recursive: true });
   await symlink(identityDirectory, path.join(stage, '.aix'), 'junction');
   for (const name of [
+    'AGENTS.md',
     'app.js',
     'app.json',
     'package.json',

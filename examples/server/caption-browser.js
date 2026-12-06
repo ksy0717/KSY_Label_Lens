@@ -180,7 +180,7 @@ export function createCaptionBrowser({ executablePath } = {}) {
       return closing;
     }
     subscriptions.add(close);
-    async function sendPhoto(image, mimeType, trial) {
+    async function sendPhoto(image, mimeType, trial, followUp) {
       if (controller.signal.aborted || !page || page.isClosed()) return 'unavailable';
       if (trial) {
         // An unmeasurable photo must not retain callbacks or hold up later uploads.
@@ -188,17 +188,24 @@ export function createCaptionBrowser({ executablePath } = {}) {
         photoTrials.set(trial.photoId, trial);
       }
       return page.evaluate(
-        async (raw, type, photoId, checkDark) => {
+        async (raw, type, photoId, checkDark, prompt, closeUp) => {
           const { deliverPhoto } = await import('/photo-rtm.js');
           const report = photoId
             ? (source, sent) => globalThis.reportPhotoLuminance(photoId, source, sent)
             : undefined;
-          return deliverPhoto(raw, type, globalThis.photoSender, { report, checkDark });
+          return deliverPhoto(raw, type, globalThis.photoSender, {
+            report,
+            checkDark,
+            followUp: prompt || undefined,
+            closeUp,
+          });
         },
         image,
         mimeType,
         trial?.photoId,
         trial?.photoTrial === '1.0.10/ink-camera',
+        followUp?.prompt ?? null,
+        Boolean(followUp?.closeUp),
       );
     }
     return { ready, close, sendPhoto };

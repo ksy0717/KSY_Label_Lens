@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { createAgoraVoiceSession } from '../src/voice.js';
+import { createAgoraVoiceSession, createHttpVoiceBackend } from '../src/voice.js';
 import { backend, connection, deferred, fakeRuntime, tick } from './helpers.js';
 import { getCallCopy } from '../examples/agent/pages/call/copy.js';
 import * as presentation from '../examples/agent/pages/call/presentation.js';
@@ -13,6 +13,33 @@ const source = (
   .match(/<script setup>([\s\S]*?)<\/script>/)[1]
   .replace(/^\s*import[\s\S]*?;\n/gm, '')
   .replace('export default', 'return');
+
+test('the start screen opens before validating backend settings', async () => {
+  let backendChecks = 0;
+  const dependencies = {
+    ...presentation,
+    getCallCopy,
+    configuration: { backendURL: 'http://YOUR_LAN_SERVER_IP:8787', authorization: 'demo' },
+    createHttpVoiceBackend(options) {
+      backendChecks++;
+      return createHttpVoiceBackend(options);
+    },
+    createAgoraVoiceSession: () => assert.fail('invalid settings must prevent call startup'),
+  };
+  const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
+  page.setData = (patch) => Object.assign(page.data, patch);
+  page.onLoad();
+  try {
+    assert.equal(page.data.phase, 'idle');
+    assert.equal(backendChecks, 0);
+    await page.connect();
+    assert.equal(backendChecks, 1);
+    assert.equal(page.data.phase, 'failed');
+    assert.equal(page.data.hint, 'Check the voice service settings in KSY.');
+  } finally {
+    page.onUnload();
+  }
+});
 
 test('orb taps dispatch real controls and dispose press feedback on unload', () => {
   let id = 0;
@@ -142,7 +169,7 @@ test('the native viewfinder can cover the call and only a confirmed shot is sent
   shot.resolve('confirmed photo');
   await capture;
   assert.deepEqual(outputs, ['confirmed photo']);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
+  assert.equal(page.data.photoStatus, 'Photo received. Analyzing…');
 
   const cancel = page.takePhoto();
   page.onHide();
@@ -274,7 +301,7 @@ test('the optional camera trial captures on confirmation before voice and labels
   ]);
   assert.deepEqual(uploads, [['same-call', 'before', 'before-call']]);
   assert.equal(page.preCallImage, null);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
+  assert.equal(page.data.photoStatus, 'Photo received. Analyzing…');
 
   const during = page.takePhoto();
   captures[1].resolve('during');
@@ -290,6 +317,7 @@ test('leaving a pending pre-call trial clears any photo and never starts voice',
     getCallCopy,
     configuration: { provider: 'agora', photoFirstTrial: true },
     capturePhoto: () => capture.promise,
+    createHttpVoiceBackend: () => ({}),
     createAgoraVoiceSession: () => assert.fail('voice should not be started'),
   };
   const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));
@@ -360,7 +388,7 @@ test('one explicit tap warms the embedded camera and uploads one photo', async (
   await new Promise(setImmediate);
   assert.deepEqual(uploads, [['call', 'confirmed WebP', 'ink-camera']]);
   assert.equal(page.data.cameraOpen, false);
-  assert.equal(page.data.photoStatus, 'Photo received. Ask your question.');
+  assert.equal(page.data.photoStatus, 'Photo received. Analyzing…');
 
   for (const duringWarmup of [true, false]) {
     for (const cancel of ['back', 'hide', 'stop', 'change session', 'timeout', 'unload']) {
@@ -402,6 +430,7 @@ test('one tap returns from old captions to live, and hangup keeps the transcript
     ...presentation,
     getCallCopy,
     configuration: { provider: 'agora', cameraCapture: 'ink-camera' },
+    createHttpVoiceBackend: () => ({}),
     createAgoraVoiceSession: () => voice,
   };
   const page = new Function(...Object.keys(dependencies), source)(...Object.values(dependencies));

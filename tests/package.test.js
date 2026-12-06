@@ -1,31 +1,34 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// On Windows npm is a .cmd shim, which Node only runs through a shell.
+// Leave the command unquoted: a quoted batch name breaks the shim's own path lookup.
+const npm = (args, options) =>
+  process.platform === 'win32'
+    ? execSync(['npm', ...args.map((arg) => `"${arg}"`)].join(' '), options)
+    : execFileSync('npm', args, options);
+
 test('the packed SDK installs as a self-contained Ink package', async (t) => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const dir = await mkdtemp(path.join(os.tmpdir(), 'agora-sdk-package-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const packed = JSON.parse(
-    execFileSync('npm', ['pack', '--silent', '--json', '--pack-destination', dir], {
+    npm(['pack', '--silent', '--json', '--pack-destination', dir], {
       cwd: root,
       encoding: 'utf8',
     }),
   )[0];
   assert(packed.files.some((entry) => entry.path === 'src/rtm-vendor.js'));
   await writeFile(path.join(dir, 'package.json'), '{"private":true,"type":"module"}');
-  execFileSync(
-    'npm',
-    ['install', '--ignore-scripts', '--offline', path.join(dir, packed.filename)],
-    {
-      cwd: dir,
-      stdio: 'pipe',
-    },
-  );
+  npm(['install', '--ignore-scripts', '--offline', path.join(dir, packed.filename)], {
+    cwd: dir,
+    stdio: 'pipe',
+  });
   // Resolve the same bare package specifiers used by an AIUI Agent.
   execFileSync(
     process.execPath,
