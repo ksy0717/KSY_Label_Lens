@@ -4,11 +4,15 @@ Snap a nutrition label on Rokid AI glasses and get a verdict for your own health
 
 Built in one day at **Physical AI Hackathon Korea 2026 (Agora × Rokid)** by Team 18, black long sleeve.
 
+![KSY Label Lens demo: goal, protein bar with milk allergy warning, cup noodle comparison, and more scans](media/KSY_Label_Lens_demo.gif)
+
+Full-quality video: [media/KSY_Label_Lens_demo.mp4](https://github.com/ksy0717/KSY_Label_Lens/raw/main/media/KSY_Label_Lens_demo.mp4) (47 s, downloads the MP4).
+
 | Protein bar, with a milk allergy | Cup noodle, compared automatically |
 |---|---|
 | ![KSY lens: milk allergy warning on a protein bar](media/lens-protein-bar.png) | ![KSY lens: sodium warning and comparison on a cup noodle](media/lens-cup-noodle.png) |
 
-Demo video: [media/KSY_Label_Lens_demo.mp4](media/KSY_Label_Lens_demo.mp4). The lens screens in the images and the video are rendered from this app's code (v1.1.4) with sample product data.
+The lens screens in the demo and the images are rendered from this app's code (v1.1.4) with sample product data.
 
 ## Why
 
